@@ -444,18 +444,19 @@ function avatarSvg(displayName: string | null | undefined) {
     .replaceAll("'", "&apos;");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#31516f"/><stop offset="1" stop-color="#7899b5"/></linearGradient></defs><rect width="100" height="100" rx="50" fill="url(#g)"/><text x="50" y="64" text-anchor="middle" font-family="Inter,system-ui,sans-serif" font-size="44" font-weight="700" fill="white">${safe}</text></svg>`;
 }
-async function removeDocumentIndex(env: Env, documentId: string) {
+async function removeDocumentIndex(env: Env, documentId: string, strict = false) {
   const vectorRows = (
     await env.DB.prepare(
-      "SELECT COALESCE(vector_id,id) id FROM chunks WHERE document_id=?",
+      "SELECT vector_id id FROM chunks WHERE document_id=? AND vector_id IS NOT NULL",
     )
       .bind(documentId)
       .all<{ id: string }>()
   ).results;
   if (vectorRows.length) {
     try {
-      await env.VECTORIZE.deleteByIds(vectorRows.map((row) => row.id));
+      for (let i=0; i<vectorRows.length; i+=100) await env.VECTORIZE.deleteByIds(vectorRows.slice(i,i+100).map(row => row.id));
     } catch (error) {
+      if (strict) throw error;
       console.warn("Vector cleanup skipped", error);
     }
   }
@@ -673,6 +674,7 @@ app.use("/api/*", async (c, next) => {
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   c.header(
     "Content-Security-Policy",
+    c.req.path.startsWith("/api/admin/resumes/") && c.req.path.endsWith("/preview") ? "default-src 'none'; frame-ancestors 'self'" :
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   );
 });
@@ -1505,6 +1507,17 @@ app.get("/api/admin/documents", async (c) =>
     ).results,
   }),
 );
+const resumeFilter = "(purpose='resume' OR id IN (SELECT resume_document_id FROM profiles))";
+app.get("/api/admin/resumes", async c => {
+  const {results} = await c.env.DB.prepare(`SELECT id,title,original_name,source_type,status,created_at,file_size,archived_at,error_message,'resume' AS purpose FROM documents WHERE ${resumeFilter} ORDER BY id IN (SELECT resume_document_id FROM profiles WHERE resume_document_id IS NOT NULL) DESC,created_at DESC`).all();
+  return c.json({items:results});
+});
+app.get("/api/admin/resumes/:id/preview", async c => {
+  const doc = await c.env.DB.prepare(`SELECT r2_key,source_type FROM documents WHERE id=? AND ${resumeFilter}`).bind(c.req.param("id")).first<{r2_key:string;source_type:string}>();
+  const object = doc && await c.env.ASSETS_BUCKET.get(doc.r2_key);
+  if (!object || !doc) return c.notFound();
+  return new Response(object.body,{headers:{"Content-Type":doc.source_type === "pdf" ? "application/pdf" : "text/plain; charset=utf-8","Content-Disposition":"inline"}});
+});
 app.get("/api/admin/documents/:id/download", async (c) => {
   const document = await c.env.DB.prepare(
     "SELECT title,r2_key,source_type,original_name FROM documents WHERE id=? LIMIT 1",
@@ -2220,7 +2233,7 @@ app.post("/api/admin/documents", async (c) => {
       title,
       mimeType.includes("pdf") ? "pdf" : mimeType.includes("markdown") ? "markdown" : "text",
       categoryId,
-      visibility,
+      purpose === "resume" && visibility !== "private" ? "rag_only" : visibility,
       "uploaded",
       r2Key,
       purpose === "resume" ? "resume" : "knowledge",
@@ -2466,7 +2479,7 @@ app.delete("/api/admin/documents/:id", async (c) => {
   if (!document) return c.json({ error: "文档不存在" }, 404);
   if (["profile", "article"].includes(document.purpose))
     return c.json({ error: "该文档由资料或文章生成，请在对应模块管理" }, 409);
-  await removeDocumentIndex(c.env, document.id);
+  await removeDocumentIndex(c.env, document.id, true);
   const versionKeys = (await c.env.DB.prepare("SELECT r2_key FROM document_versions WHERE document_id=?")
     .bind(document.id).all<{ r2_key: string }>()).results.map((item) => item.r2_key);
   await Promise.all([...new Set([document.r2_key, document.ocr_r2_key, ...versionKeys].filter(Boolean))].map((key) => c.env.ASSETS_BUCKET.delete(key!)));
