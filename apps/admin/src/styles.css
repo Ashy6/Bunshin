@@ -1276,3 +1276,16 @@ td small {
 .resume-desk aside,.resume-desk form,.resume-version{display:grid;gap:12px}
 .resume-version{padding:12px 0;border-top:1px solid #dde4e8}.resume-version>button{text-align:left;color:#284b61}
 @media(max-width:860px){.resume-desk{grid-template-columns:minmax(0,1fr)}.resume-desk iframe{height:50vh}}
+
+.resume-desk form>label{display:grid;gap:6px;font-size:14px}
+.resume-desk input[name=title]{width:100%;box-sizing:border-box;font:inherit;color:inherit;border:1px solid #cbd6dd;border-radius:8px;padding:10px 12px}
+.resume-drop{position:relative;place-content:center;text-align:center;min-height:110px;padding:14px;border:1.5px dashed #9eb4c2;border-radius:10px;background:#f5f9fb;cursor:pointer;overflow-wrap:anywhere}
+.resume-drop input{position:absolute;width:1px;height:1px;opacity:0}
+.resume-drop.active,.resume-drop:focus-within,.resume-drop:hover{border-color:#325b73;background:#e9f2f7}
+.resume-drop small{color:#536a78}
+.resume-permission{margin:0;padding:0;border:none;display:flex;gap:6px;flex-wrap:wrap}
+.resume-permission legend{margin-bottom:6px;font-size:14px}
+.resume-permission label{position:relative;flex:1;text-align:center;white-space:nowrap;padding:8px;border:1px solid #cbd6dd;border-radius:8px;cursor:pointer;font-size:13px}
+.resume-permission input{position:absolute;opacity:0;width:1px}
+.resume-permission label:has(:checked){color:#214960;background:#e9f2f7;border-color:#7799ae;font-weight:600}
+.resume-permission label:focus-within{outline:2px solid #426f8c}

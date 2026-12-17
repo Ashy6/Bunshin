@@ -132,15 +132,18 @@ export function ProfileManager() {
   };
   const deleteAvatar = async () => { if (!confirm("恢复为名称首字头像？")) return; await api("/api/admin/profile/avatar", { method: "DELETE" }); setAvatarVersion(Date.now()); setAvatarMessage("已恢复默认头像"); window.dispatchEvent(new CustomEvent("bunshin:profile-updated")); };
   const uploadResume = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); setResumeBusy(true); setUploadProgress(0); const form = event.currentTarget;
+    event.preventDefault(); if (!resumeFile || resumeBusy) return; setResumeBusy(true); setUploadProgress(0); const form = event.currentTarget;
     const result = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
       const request = new XMLHttpRequest(); request.open("POST", "/api/admin/documents");
       request.upload.onprogress = (e) => e.lengthComputable && setUploadProgress(Math.round(e.loaded / e.total * 100));
       request.onload = () => { let body: any = {}; try { body = JSON.parse(request.responseText); } catch {} resolve({ ok: request.status >= 200 && request.status < 300, error: body.error }); };
-      request.onerror = () => resolve({ ok: false, error: "网络中断" }); request.send(new FormData(form));
+      request.onerror = () => resolve({ ok: false, error: "网络中断" }); const data = new FormData(form);
+      const type = /\.pdf$/i.test(resumeFile.name) ? "application/pdf" : /\.md$/i.test(resumeFile.name) ? "text/markdown" : "text/plain";
+      data.set("file", new Blob([resumeFile], {type}), resumeFile.name);
+      request.send(data);
     });
     setResumeBusy(false); if (!result.ok) { setMessage(result.error || "上传失败"); setUploadProgress(null); return; }
-    setUploadProgress(100); setPreviewId(""); setFilename(""); form.reset(); setMessage("新简历已上传，旧版本已归档并退出检索"); await load(); window.setTimeout(() => setUploadProgress(null), 1200);
+    setUploadProgress(100); setPreviewId(""); setResumeFile(null); form.reset(); setMessage("新简历已上传，旧版本已归档并退出检索"); await load(); window.setTimeout(() => setUploadProgress(null), 1200);
   };
   const retry = async (id: string) => { await api(`/api/admin/documents/${id}/retry`, { method: "POST" }); await load(); };
   const remove = async (id: string) => { if (!confirm("删除这份简历附件及其索引？")) return; await api(`/api/admin/documents/${id}`, { method: "DELETE" }); await load(); };
@@ -150,7 +153,17 @@ export function ProfileManager() {
     setMessage("历史版本已载入，检查后点击保存才会生效"); setActive("basic");
   };
   const [previewId,setPreviewId] = useState("");
-  const [filename,setFilename] = useState("");
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const selectFile = (files: FileList | null, form: HTMLFormElement | null) => {
+    if (!files?.length || resumeBusy) return;
+    const file = files[0]!;
+    const error = files.length !== 1 ? "请一次选择一份简历" : !/\.(pdf|md|txt)$/i.test(file.name) ? "请选择 PDF、Markdown 或 TXT 文件" : file.size > 20 * 1024 * 1024 || !file.size ? "请选择非空且不超过 20 MB 的文件" : "";
+    setFileError(error); setResumeFile(error ? null : file);
+    const title = form?.elements.namedItem("title");
+    if (!error && title instanceof HTMLInputElement && !title.value.trim()) title.value = file.name.replace(/\.[^.]+$/, "");
+  };
   const currentResume = documents.find((item) => item.purpose === "resume" && !item.archived_at), history = documents.filter((item) => item.purpose === "resume" && item.id !== currentResume?.id);
   const selectedResume = documents.find(item => item.id === previewId) || currentResume || history[0];
   const renameResume = async (id:string,title:string) => {
@@ -173,9 +186,20 @@ export function ProfileManager() {
         : <div className="attachment-empty">上传第一份简历后可在这里预览</div>}</section>
       <aside><form className="panel" onSubmit={uploadResume}><h2>{currentResume ? "替换当前简历" : "上传简历"}</h2>
         <input type="hidden" name="purpose" value="resume"/><label>标题<input required name="title" placeholder="例如：个人简历"/></label>
-        <label className="upload"><input required type="file" name="file" accept=".pdf,.md,.txt" onChange={e=>setFilename(e.target.files?.[0]?.name || "")}/><strong>{filename || "选择简历文件"}</strong><small>PDF、Markdown 或 TXT · 最大 20 MB</small></label>
-        <label>检索权限<select name="visibility"><option value="rag_only">允许 Agent 检索</option><option value="private">仅后台保存</option></select></label>
-        <small>原文件仅管理员可预览。</small><button className="primary" disabled={resumeBusy}>{resumeBusy ? "上传中…" : "保存新版本"}</button>
+        <label className={"resume-drop" + (dropActive ? " active" : "")}
+          onDragOver={event => {event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropActive(true);}}
+          onDragLeave={event => {if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false);}}
+          onDrop={event => {event.preventDefault(); setDropActive(false); selectFile(event.dataTransfer.files,event.currentTarget.closest("form"));}}>
+          <input type="file" disabled={resumeBusy} accept=".pdf,.md,.txt" onChange={event => {selectFile(event.target.files,event.target.form); event.target.value="";}}/>
+          <strong>{dropActive ? "松开以选择简历" : resumeFile?.name || "拖入简历，或点击选择"}</strong>
+          <small>{resumeFile ? formatBytes(resumeFile.size) : "PDF、Markdown 或 TXT · 最大 20 MB"}</small>
+        </label>
+        {fileError && <small role="alert" className="error-text">{fileError}</small>}
+        <fieldset className="resume-permission"><legend>检索权限</legend>
+          <label><input type="radio" name="visibility" value="rag_only" defaultChecked/>允许 Agent 检索</label>
+          <label><input type="radio" name="visibility" value="private"/>仅后台保存</label>
+        </fieldset>
+        <small>原文件仅管理员可预览。</small><button className="primary" disabled={resumeBusy || !resumeFile}>{resumeBusy ? "上传中…" : "保存新版本"}</button>
         {uploadProgress !== null && <progress max="100" value={uploadProgress}/>}</form>
         <section className="panel"><h2>版本列表</h2>{documents.map(item=><div className="resume-version" key={item.id}>
           <button onClick={()=>setPreviewId(item.id)} aria-pressed={selectedResume?.id===item.id}>{item.title}</button><small>{item.id===currentResume?.id ? "当前版本" : "历史版本"} · {statusLabel[item.status]} · {formatBytes(item.file_size)}</small>
